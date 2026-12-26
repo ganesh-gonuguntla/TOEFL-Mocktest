@@ -1,0 +1,166 @@
+// MockBand data model.
+// Local dev: SQLite (DATABASE_URL=file:./dev.db).
+// For production PostgreSQL: change provider to "postgresql" and set DATABASE_URL.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              String                @id @default(cuid())
+  email           String                @unique
+  passwordHash    String
+  name            String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  sessions        Session[]
+  attempts        Attempt[]
+  questionHistory UserQuestionHistory[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([userId])
+}
+
+model Attempt {
+  id            String         @id @default(cuid())
+  userId        String?
+  user          User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  guestId       String?        // Links guest attempts to HttpOnly mb_guest cookie
+  mode          String         // "exam" | "practice"
+  status        String         @default("in_progress") // in_progress|submitted|scoring|scored|expired
+  stage         String         @default("check") // check|directions|task|module_routing|next_section|results
+  state         Json
+  readingPath   String?        // m2_upper | m2_lower
+  listeningPath String?        // m2_upper | m2_lower
+  overallBand   Float?
+  cefr          String?
+  lockedAt      DateTime?
+  completedAt   DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  items         AttemptItem[]
+  sectionScores SectionScore[]
+  reports       QuestionReport[]
+
+  @@index([userId])
+  @@index([guestId])
+  @@index([status])
+}
+
+model QuestionItem {
+  id          String                @id @default(cuid())
+  taskType    String                // TaskType from @mockband/shared
+  topic       String
+  difficulty  Int                   @default(3)
+  modulePath  String?               // e.g. "reading.m1", "listening.m2_upper", "writing", "speaking"
+  groupId     String?               // Groups items sharing a passage/audio/scenario
+  groupIndex  Int                   @default(0)
+  payload     Json                  // Safe client content
+  answerKey   Json                  // Never sent to client before attempt submission
+  explanation String?
+  source      String                @default("seed") // seed | llm | manual
+  contentHash String?               @unique // Deduplication key for seeds & LLM items
+  timesUsed   Int                   @default(0)
+  reported    Boolean               @default(false)
+  reportCount Int                   @default(0)
+  active      Boolean               @default(true)
+  createdAt   DateTime              @default(now())
+  attemptItems AttemptItem[]
+  reports     QuestionReport[]
+  history     UserQuestionHistory[]
+
+  @@index([taskType, active, reported])
+  @@index([modulePath, active, reported])
+  @@index([groupId])
+}
+
+model AttemptItem {
+  id            String       @id @default(cuid())
+  attemptId     String
+  attempt       Attempt      @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  questionId    String
+  question      QuestionItem @relation(fields: [questionId], references: [id])
+  section       String       // reading | listening | writing | speaking
+  module        String?      // m1 | m2_upper | m2_lower | null
+  position      Int          // 0-based within section+module
+  answer        Json?
+  timeUsedMs    Int          @default(0)
+  flagged       Boolean      @default(false)
+  correct       Boolean?
+  score         Float?
+  maxScore      Float        @default(1)
+  transcript    String?
+  feedback      Json?        // AiScoringFeedback + wordDiff + fluency metadata
+  scoringStatus String       @default("pending") // pending | scored | failed
+  audioPath     String?      // Populated only if user opts in to keep audio
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@unique([attemptId, questionId])
+  @@index([attemptId, section, module])
+}
+
+model SectionScore {
+  id           String    @id @default(cuid())
+  attemptId    String
+  attempt      Attempt   @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  section      String    // reading | listening | writing | speaking
+  status       String    @default("pending") // pending | scoring | scored | failed
+  rawScore     Float?
+  maxRaw       Float
+  band         Float?
+  cefr         String?
+  adaptivePath String?   // m2_upper | m2_lower | null
+  cappedAtFour Boolean   @default(false)
+  errorMessage String?
+  retryCount   Int       @default(0)
+  nextRetryAt  DateTime?
+  details      Json?
+  scoredAt     DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([attemptId, section])
+  @@index([status, nextRetryAt])
+}
+
+model QuestionReport {
+  id         String       @id @default(cuid())
+  questionId String
+  question   QuestionItem @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  attemptId  String?
+  attempt    Attempt?     @relation(fields: [attemptId], references: [id], onDelete: SetNull)
+  reason     String
+  details    String?
+  status     String       @default("open") // open | reviewed | removed | dismissed
+  createdAt  DateTime     @default(now())
+
+  @@index([questionId])
+  @@index([status])
+}
+
+model UserQuestionHistory {
+  id         String       @id @default(cuid())
+  userId     String?
+  user       User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  guestId    String?
+  questionId String
+  question   QuestionItem @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  seenAt     DateTime     @default(now())
+
+  @@index([userId, questionId])
+  @@index([guestId, questionId])
+}
